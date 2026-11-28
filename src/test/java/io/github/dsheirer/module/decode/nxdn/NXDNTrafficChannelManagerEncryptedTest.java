@@ -118,7 +118,7 @@ public class NXDNTrafficChannelManagerEncryptedTest
         void trafficVoiceCall(int cipher, long timestamp)
         {
             mManager.processVoiceCall(new TestVoiceCall(cipher, timestamp), channel());
-            mManager.processCallProgressUpdate(channel(), timestamp + 100);
+            mManager.processAudio(channel(), null, cipher != 0, true, timestamp + 100);
         }
 
         void stopLastTrafficChannel()
@@ -232,7 +232,7 @@ public class NXDNTrafficChannelManagerEncryptedTest
         //Late entry: the traffic channel missed the voice call message and detects encryption from the IV
         Harness h = new Harness(true);
         h.assignment(0, 1000);
-        h.mManager.processCallProgressUpdate(channel(), 1200);
+        h.mManager.processAudio(channel(), null, false, true, 1200);
         h.mManager.processEncryptedCall(channel(), 1300);
         h.stopLastTrafficChannel();
         h.assignmentsEverySecond(0, 2000, 10000);
