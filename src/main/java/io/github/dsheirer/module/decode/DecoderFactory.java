@@ -979,7 +979,7 @@ public class DecoderFactory
                     copyNXDN.setChannelMap(origNXDN.getChannelMap());
                     copyNXDN.setTransmissionMode(origNXDN.getTransmissionMode());
                     copyNXDN.setTrafficChannelPoolSize(origNXDN.getTrafficChannelPoolSize());
-                    copyNXDN.setIgnoreEncryptedCalls(origNXDN.getIgnoreEncryptedCalls());
+                    copyNXDN.setIgnoreEncryptedCalls(origNXDN.isIgnoreEncryptedCalls());
                     copyNXDN.setRanFilter(copyOf(origNXDN.getRanFilter()));
                     transferJMBESettings(origNXDN, copyNXDN);
                     return copyNXDN;

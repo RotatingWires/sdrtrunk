@@ -23,7 +23,6 @@ import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlProperty;
 import io.github.dsheirer.module.decode.DecoderType;
 import io.github.dsheirer.module.decode.config.AccessCodeFilter;
 import io.github.dsheirer.module.decode.config.DecodeConfigJMBE;
-import io.github.dsheirer.module.decode.config.WithIgnoreEncryptedCalls;
 import io.github.dsheirer.module.decode.dmr.channel.TimeslotFrequency;
 import io.github.dsheirer.module.decode.dmr.message.DMRMessage;
 import io.github.dsheirer.module.decode.event.DecodeEvent;
@@ -34,7 +33,7 @@ import java.util.List;
 /**
  * DMR Decoder Configuration
  */
-public class DecodeConfigDMR extends DecodeConfigJMBE implements WithIgnoreEncryptedCalls
+public class DecodeConfigDMR extends DecodeConfigJMBE
 {
     public static final int CHANNEL_ROTATION_DELAY_MINIMUM_MS = 200;
     public static final int CHANNEL_ROTATION_DELAY_DEFAULT_MS = 500;
@@ -102,7 +101,6 @@ public class DecodeConfigDMR extends DecodeConfigJMBE implements WithIgnoreEncry
      * that identifies the call as encrypted, and should release a traffic channel that detects an encrypted call after
      * it is tuned.
      */
-    @Override
     @JacksonXmlProperty(isAttribute = true, localName = "ignore_encrypted_calls")
     public boolean getIgnoreEncryptedCalls()
     {

@@ -1430,7 +1430,7 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
         {
             P25ChannelGrantEvent event = P25ChannelGrantEvent.builder(decodeEventType, timestamp, serviceOptions)
                     .channelDescriptor(apco25Channel)
-                    .details(ENCRYPTED_CALL_IGNORED + " - PHASE 1 CHANNEL GRANT " + serviceOptions)
+                    .details("IGNORED: ENCRYPTED - PHASE 1 CHANNEL GRANT " + serviceOptions)
                     .identifiers(ic)
                     .build();
             tracker = new P25ChannelEventTracker(event);
@@ -1568,7 +1568,7 @@ public class P25TrafficChannelManager extends TrafficChannelManager implements I
         {
             P25ChannelGrantEvent event = P25ChannelGrantEvent.builder(decodeEventType, timestamp, serviceOptions)
                 .channelDescriptor(apco25Channel)
-                .details(ENCRYPTED_CALL_IGNORED + " - PHASE 2 CHANNEL GRANT " + serviceOptions)
+                .details("IGNORED: ENCRYPTED - PHASE 2 CHANNEL GRANT " + serviceOptions)
                 .identifiers(ic)
                 .timeslot(timeslot)
                 .build();

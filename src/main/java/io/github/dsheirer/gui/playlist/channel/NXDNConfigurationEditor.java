@@ -730,7 +730,7 @@ public class NXDNConfigurationEditor extends ChannelConfigurationEditor
             }
 
             getIgnoreDataCallsToggle().setSelected(configNXDN.isIgnoreDataCalls());
-            getIgnoreEncryptedCallsToggle().setSelected(configNXDN.getIgnoreEncryptedCalls());
+            getIgnoreEncryptedCallsToggle().setSelected(configNXDN.isIgnoreEncryptedCalls());
             getJmbeAGCButton().setSelected(configNXDN.isAGC());
             getJmbeNoiseGainSlider().setValue(configNXDN.getComfortNoiseGain());
             getJmbeToneGainSlider().setValue(configNXDN.getToneGain());

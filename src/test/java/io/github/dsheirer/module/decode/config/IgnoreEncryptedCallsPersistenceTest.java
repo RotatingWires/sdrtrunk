@@ -32,7 +32,6 @@ import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -64,8 +63,7 @@ public class IgnoreEncryptedCallsPersistenceTest
 
     private static boolean ignoreEncrypted(Channel channel)
     {
-        assertInstanceOf(WithIgnoreEncryptedCalls.class, channel.getDecodeConfiguration());
-        return ((WithIgnoreEncryptedCalls)channel.getDecodeConfiguration()).getIgnoreEncryptedCalls();
+        return IgnoreEncryptedCalls.isEnabled(channel.getDecodeConfiguration());
     }
 
     @Test

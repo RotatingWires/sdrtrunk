@@ -278,8 +278,8 @@ public class NXDNTrafficChannelManagerEncryptedTest
     void copyKeepsIgnoreEncryptedCalls()
     {
         DecodeConfigNXDN original = new DecodeConfigNXDN();
-        assertFalse(original.getIgnoreEncryptedCalls(), "default is disabled");
+        assertFalse(original.isIgnoreEncryptedCalls(), "default is disabled");
         original.setIgnoreEncryptedCalls(true);
-        assertTrue(((DecodeConfigNXDN)DecoderFactory.copy(original)).getIgnoreEncryptedCalls());
+        assertTrue(((DecodeConfigNXDN)DecoderFactory.copy(original)).isIgnoreEncryptedCalls());
     }
 }

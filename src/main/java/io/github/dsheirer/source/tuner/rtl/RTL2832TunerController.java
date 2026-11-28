@@ -831,7 +831,7 @@ public class RTL2832TunerController extends TunerController
             }
             else
             {
-                return "RTL-2832 " + getUSBLocation();
+                return "RTL-2832 USB Bus:" + mBus + " Port:" + mPortAddress;
             }
         }
         else

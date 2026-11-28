@@ -127,10 +127,10 @@ public class DMRTrafficChannelManager extends TrafficChannelManager implements I
     {
         mParentChannel = parentChannel;
 
-        if(parentChannel.getDecodeConfiguration() instanceof DecodeConfigDMR config)
+        if(parentChannel.getDecodeConfiguration() instanceof DecodeConfigDMR)
         {
-            mIgnoreDataCalls = config.getIgnoreDataCalls();
-            mIgnoreEncryptedCalls = config.getIgnoreEncryptedCalls();
+            mIgnoreDataCalls = ((DecodeConfigDMR)parentChannel.getDecodeConfiguration()).getIgnoreDataCalls();
+            mIgnoreEncryptedCalls = ((DecodeConfigDMR)parentChannel.getDecodeConfiguration()).getIgnoreEncryptedCalls();
         }
 
         createTrafficChannels();

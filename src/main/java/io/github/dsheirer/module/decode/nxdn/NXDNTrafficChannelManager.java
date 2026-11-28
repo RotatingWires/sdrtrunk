@@ -112,7 +112,7 @@ public class NXDNTrafficChannelManager extends TrafficChannelManager implements 
         if(parentChannel.getDecodeConfiguration() instanceof DecodeConfigNXDN configNXDN)
         {
             mIgnoreDataCalls = configNXDN.isIgnoreDataCalls();
-            mIgnoreEncryptedCalls = configNXDN.getIgnoreEncryptedCalls();
+            mIgnoreEncryptedCalls = configNXDN.isIgnoreEncryptedCalls();
             mChannelFrequencies.addAll(configNXDN.getChannelMap());
             createTrafficChannels(configNXDN);
         }
@@ -672,7 +672,7 @@ public class NXDNTrafficChannelManager extends TrafficChannelManager implements 
 
             if(ignoreEncrypted)
             {
-                tracker.prefixDetails(IGNORED_ENCRYPTED);
+                tracker.prefixDetails("IGNORED ENCRYPTED");
             }
             else if(!tracker.isTrafficChannelAllocated() && channel != null && channel.isValid() &&
                     channel.getDownlinkFrequency() != getCurrentControlFrequency() &&
@@ -913,6 +913,7 @@ public class NXDNTrafficChannelManager extends TrafficChannelManager implements 
                                         //reference the now terminating traffic channel and cause a residual event
                                         //creation and channel allocation and we'll use the tracker to keep that from
                                         //happening.
+                                        //removeTracker(frequency);
                                         processTrafficChannelStopped(frequency);
                                         mAvailableTrafficChannelQueue.add(channel);
                                     });

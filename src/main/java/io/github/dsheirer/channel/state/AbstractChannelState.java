@@ -27,7 +27,7 @@ import io.github.dsheirer.controller.channel.IChannelEventProvider;
 import io.github.dsheirer.identifier.IdentifierUpdateNotification;
 import io.github.dsheirer.identifier.IdentifierUpdateProvider;
 import io.github.dsheirer.module.Module;
-import io.github.dsheirer.module.decode.config.WithIgnoreEncryptedCalls;
+import io.github.dsheirer.module.decode.config.IgnoreEncryptedCalls;
 import io.github.dsheirer.module.decode.event.IDecodeEvent;
 import io.github.dsheirer.module.decode.event.IDecodeEventProvider;
 import io.github.dsheirer.sample.IOverflowListener;
@@ -91,9 +91,7 @@ public abstract class AbstractChannelState extends Module implements IChannelEve
      */
     protected boolean isIgnoreEncryptedTrafficChannel()
     {
-        return getChannel().isTrafficChannel() &&
-                getChannel().getDecodeConfiguration() instanceof WithIgnoreEncryptedCalls config &&
-                config.getIgnoreEncryptedCalls();
+        return getChannel().isTrafficChannel() && IgnoreEncryptedCalls.isEnabled(getChannel().getDecodeConfiguration());
     }
 
     /**
