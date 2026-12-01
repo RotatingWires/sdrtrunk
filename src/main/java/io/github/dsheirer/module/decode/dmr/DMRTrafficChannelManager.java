@@ -29,6 +29,9 @@ import io.github.dsheirer.controller.channel.ChannelEvent.Event;
 import io.github.dsheirer.controller.channel.IChannelEventListener;
 import io.github.dsheirer.controller.channel.IChannelEventProvider;
 import io.github.dsheirer.controller.channel.event.ChannelStartProcessingRequest;
+import io.github.dsheirer.health.CallOutcome;
+import io.github.dsheirer.health.CallOutcomes;
+import io.github.dsheirer.health.HealthRegistry;
 import io.github.dsheirer.identifier.Identifier;
 import io.github.dsheirer.identifier.IdentifierCollection;
 import io.github.dsheirer.identifier.Role;
@@ -123,6 +126,10 @@ public class DMRTrafficChannelManager extends TrafficChannelManager implements I
      *
      * @param parentChannel that owns this traffic channel manager
      */
+    private CallOutcomes mCallOutcomes;
+    /** The call each traffic channel was requested for, by frequency, until it starts or is rejected. */
+    private final Map<Long,String> mRequestedCalls = new ConcurrentHashMap<>();
+
     public DMRTrafficChannelManager(Channel parentChannel)
     {
         mParentChannel = parentChannel;
@@ -437,10 +444,15 @@ public class DMRTrafficChannelManager extends TrafficChannelManager implements I
         try
         {
             boolean allocated = mAllocatedChannelFrequencyMap.containsKey(channel.getDownlinkFrequency());
+            String callKey = CallOutcomes.key(channel.getDownlinkFrequency() > 0 ? channel.getDownlinkFrequency() :
+                channel.getChannelNumber(), channel.getTimeslot());
+            Identifier to = identifierCollection.getToIdentifier();
+            boolean newCall = calls().isNewCall(callKey, to != null ? to.getValue() : null, timestamp);
 
             if(allocated)
             {
                 //Note: if traffic channel is allocated then do nothing & let the channel maintain its own event state
+                calls().tally(callKey, newCall, CallOutcome.RECORDED);
             }
             else
             {
@@ -507,6 +519,7 @@ public class DMRTrafficChannelManager extends TrafficChannelManager implements I
                         event.setDetails(event.getDetails() + " - " + NO_FREQUENCY);
                     }
 
+                    calls().tally(callKey, newCall, CallOutcome.NO_FREQUENCY);
                     broadcast(event);
                     return;
                 }
@@ -522,6 +535,7 @@ public class DMRTrafficChannelManager extends TrafficChannelManager implements I
                         event.setDetails(event.getDetails() + " - " + DATA_CALL_IGNORED);
                     }
 
+                    calls().tally(callKey, newCall, CallOutcome.DATA);
                     broadcast(event);
                     return;
                 }
@@ -539,6 +553,7 @@ public class DMRTrafficChannelManager extends TrafficChannelManager implements I
                         event.setDetails(ENCRYPTED_CALL_IGNORED + " - " + event.getDetails());
                     }
 
+                    calls().tally(callKey, newCall, CallOutcome.ENCRYPTED);
                     broadcast(event);
                     return;
                 }
@@ -561,6 +576,10 @@ public class DMRTrafficChannelManager extends TrafficChannelManager implements I
                     ChannelStartProcessingRequest request = new ChannelStartProcessingRequest(trafficChannel, channel,
                             identifierCollection, this);
                     request.setStartTimestamp(timestamp);
+                    //Counted as recorded before the request: one no tuner can take is rejected while it's posted, and
+                    //the rejection moves the call to noSource.
+                    calls().tally(callKey, newCall, CallOutcome.RECORDED);
+                    mRequestedCalls.put(frequency, callKey);
                     getInterModuleEventBus().post(request);
                 }
                 else
@@ -573,6 +592,8 @@ public class DMRTrafficChannelManager extends TrafficChannelManager implements I
                     {
                         event.setDetails(event.getDetails() + " - " + MAX_TRAFFIC_CHANNELS_EXCEEDED);
                     }
+
+                    calls().tally(callKey, newCall, CallOutcome.NO_RECORDER);
                 }
 
                 broadcast(event);
@@ -589,6 +610,20 @@ public class DMRTrafficChannelManager extends TrafficChannelManager implements I
         }
     }
 
+
+    /**
+     * Calls this control channel announced and what became of each, for node health reports.  Made at the first grant:
+     * a DMR channel that never grants a call (conventional) has no calls counted, and is reported as a channel.
+     */
+    private CallOutcomes calls()
+    {
+        if(mCallOutcomes == null)
+        {
+            mCallOutcomes = new CallOutcomes(HealthRegistry.getInstance().calls(mParentChannel));
+        }
+
+        return mCallOutcomes;
+    }
 
     /**
      * Creates a call event type description for the specified opcode and service options
@@ -841,13 +876,29 @@ public class DMRTrafficChannelManager extends TrafficChannelManager implements I
 
             try
             {
-                for(Map<Long,IDecodeEvent> eventMap: List.of(mCallEventsTS1, mCallEventsTS2))
+                for(int timeslot = 1; timeslot <= 2; timeslot++)
                 {
-                    if(!(mIgnoreEncryptedCalls && isEncrypted(eventMap.get(frequency))))
+                    Map<Long,IDecodeEvent> eventMap = timeslot == 1 ? mCallEventsTS1 : mCallEventsTS2;
+
+                    if(mIgnoreEncryptedCalls && isEncrypted(eventMap.get(frequency)))
+                    {
+                        //The released call is encrypted: counted as encrypted, and remembered so that its continuing
+                        //grant updates aren't counted as a new call.
+                        String callKey = CallOutcomes.key(frequency, timeslot);
+
+                        if(calls().get(callKey) != null)
+                        {
+                            calls().tally(callKey, false, CallOutcome.ENCRYPTED);
+                        }
+                    }
+                    else
                     {
                         eventMap.remove(frequency);
+                        calls().forget(CallOutcomes.key(frequency, timeslot));
                     }
                 }
+
+                mRequestedCalls.remove(frequency);
             }
             finally
             {
@@ -865,6 +916,10 @@ public class DMRTrafficChannelManager extends TrafficChannelManager implements I
 
             try
             {
+                //Only the call the traffic channel was requested for: the other timeslot's last call (on an earlier
+                //traffic channel, or this one before it stopped) was counted already.
+                calls().rejected(mRequestedCalls.remove(frequency));
+
                 IDecodeEvent event = mCallEventsTS1.get(frequency);
 
                 if(event instanceof DecodeEvent decodeEvent1)
