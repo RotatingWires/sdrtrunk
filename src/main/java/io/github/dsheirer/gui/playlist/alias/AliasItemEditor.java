@@ -758,6 +758,12 @@ public class AliasItemEditor extends Editor<Alias>
             dmrMenu.getItems().add(new AddRadioIdRangeItem(Protocol.DMR));
             dmrMenu.getItems().add(new AddTonesItem("AMBE Audio Tones"));
 
+            Menu edacsMenu = new ProtocolMenu(Protocol.EDACS);
+            edacsMenu.getItems().add(new AddTalkgroupItem(Protocol.EDACS));
+            edacsMenu.getItems().add(new AddTalkgroupRangeItem(Protocol.EDACS));
+            edacsMenu.getItems().add(new AddRadioIdItem(Protocol.EDACS));
+            edacsMenu.getItems().add(new AddRadioIdRangeItem(Protocol.EDACS));
+
             Menu flexMenu = new ProtocolMenu(Protocol.FLEX);
             flexMenu.getItems().add(new AddRadioIdItem(Protocol.FLEX));
             flexMenu.getItems().add(new AddRadioIdRangeItem(Protocol.FLEX));
@@ -777,6 +783,12 @@ public class AliasItemEditor extends Editor<Alias>
             Menu mptMenu = new ProtocolMenu(Protocol.MPT1327);
             mptMenu.getItems().add(new AddTalkgroupItem(Protocol.MPT1327));
             mptMenu.getItems().add(new AddTalkgroupRangeItem(Protocol.MPT1327));
+
+            Menu motoMenu = new ProtocolMenu(Protocol.MOTOROLA_TYPE_II);
+            motoMenu.getItems().add(new AddTalkgroupItem(Protocol.MOTOROLA_TYPE_II));
+            motoMenu.getItems().add(new AddTalkgroupRangeItem(Protocol.MOTOROLA_TYPE_II));
+            motoMenu.getItems().add(new AddRadioIdItem(Protocol.MOTOROLA_TYPE_II));
+            motoMenu.getItems().add(new AddRadioIdRangeItem(Protocol.MOTOROLA_TYPE_II));
 
             Menu nbfmMenu = new ProtocolMenu(Protocol.NBFM);
             nbfmMenu.getItems().add(new AddTalkgroupItem(Protocol.NBFM));
@@ -820,8 +832,9 @@ public class AliasItemEditor extends Editor<Alias>
             Menu lojackMenu = new ProtocolMenu(Protocol.LOJACK);
             lojackMenu.getItems().add(new AddLojackItem());
 
-            mAddIdentifierButton.getItems().addAll(amMenu, p25Menu, dmrMenu, fleetsyncMenu, flexMenu, ltrMenu, mdcMenu,
-                mptMenu, nbfmMenu, nxdnMenu, passportMenu, pocsagMenu, taitMenu, tetraMenu, new SeparatorMenuItem(), lojackMenu);
+            mAddIdentifierButton.getItems().addAll(amMenu, p25Menu, dmrMenu, edacsMenu, fleetsyncMenu, flexMenu, ltrMenu,
+                mdcMenu, mptMenu, motoMenu, nbfmMenu, nxdnMenu, passportMenu, pocsagMenu, taitMenu, tetraMenu,
+                new SeparatorMenuItem(), lojackMenu);
         }
 
         return mAddIdentifierButton;
