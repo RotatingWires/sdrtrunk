@@ -84,6 +84,7 @@ public class NXDNTrafficChannelManager extends TrafficChannelManager implements 
 {
     private static final Logger LOGGER = LoggerFactory.getLogger(NXDNTrafficChannelManager.class);
     public static final String MAX_TRAFFIC_CHANNELS_EXCEEDED = "MAX TRAFFIC CHANNELS EXCEEDED";
+    public static final String IGNORED_DO_NOT_FOLLOW = "IGNORED DO NOT FOLLOW";
     public static final String CHANNEL_START_REJECTED = "CHANNEL START REJECTED";
     public static final String IGNORED_ENCRYPTED = "IGNORED ENCRYPTED";
     private final Channel mParentChannel;
@@ -206,6 +207,7 @@ public class NXDNTrafficChannelManager extends TrafficChannelManager implements 
     private @NonNull Channel createTrafficChannel(DecodeConfigNXDN decodeConfig)
     {
         Channel trafficChannel = new Channel("T-" + mParentChannel.getName(), Channel.ChannelType.TRAFFIC);
+        trafficChannel.setParentChannel(mParentChannel);
         trafficChannel.setAliasListName(mParentChannel.getAliasListName());
         trafficChannel.setSystem(mParentChannel.getSystem());
         trafficChannel.setSite(mParentChannel.getSite());
@@ -371,6 +373,11 @@ public class NXDNTrafficChannelManager extends TrafficChannelManager implements 
                 {
                     tracker.prefixDetails("IGNORED DATA");
                     tallyCall(true, tracker, CallOutcome.DATA);
+                }
+                else if(isDoNotFollow(ic.getToIdentifier()))
+                {
+                    tracker.prefixDetails(IGNORED_DO_NOT_FOLLOW);
+                    tallyCall(true, tracker, CallOutcome.IGNORED);
                 }
                 else
                 {
@@ -687,6 +694,11 @@ public class NXDNTrafficChannelManager extends TrafficChannelManager implements 
             {
                 tracker.prefixDetails("IGNORED ENCRYPTED");
                 tallyCall(counted, tracker, CallOutcome.ENCRYPTED);
+            }
+            else if(isDoNotFollow(ic.getToIdentifier()))
+            {
+                tracker.prefixDetails(IGNORED_DO_NOT_FOLLOW);
+                tallyCall(counted, tracker, CallOutcome.IGNORED);
             }
             else if(!tracker.isTrafficChannelAllocated() && channel != null && channel.isValid() &&
                     channel.getDownlinkFrequency() != getCurrentControlFrequency() &&

@@ -24,6 +24,8 @@ import com.google.common.eventbus.Subscribe;
 import impl.org.controlsfx.autocompletion.AutoCompletionTextFieldBinding;
 import impl.org.controlsfx.autocompletion.SuggestionProvider;
 import io.github.dsheirer.alias.Alias;
+import io.github.dsheirer.gui.playlist.ExternalChangeGuard;
+import io.github.dsheirer.web.playlist.PlaylistConfig;
 import io.github.dsheirer.alias.AliasFactory;
 import io.github.dsheirer.alias.AliasList;
 import io.github.dsheirer.alias.action.AliasAction;
@@ -76,6 +78,7 @@ import io.github.dsheirer.settings.SettingsType;
 import io.github.dsheirer.settings.Settings;
 import io.github.dsheirer.settings.identifier.IntegerFormat;
 import io.github.dsheirer.protocol.Protocol;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -135,6 +138,23 @@ public class AliasItemEditor extends Editor<Alias>
     private static final Logger mLog = LoggerFactory.getLogger(AliasItemEditor.class);
 
     private PlaylistManager mPlaylistManager;
+    private final ExternalChangeGuard<Alias> mExternalChangeGuard =
+        new ExternalChangeGuard<>(this, PlaylistConfig::version, "alias");
+    private final ListChangeListener<Alias> mAliasChangeListener = change -> {
+        while(change.next())
+        {
+            if(change.wasUpdated() && getItem() != null)
+            {
+                for(int x = change.getFrom(); x < change.getTo(); x++)
+                {
+                    if(change.getList().get(x) == getItem())
+                    {
+                        mExternalChangeGuard.changed(getItem());
+                    }
+                }
+            }
+        }
+    };
     private Settings mSettings;
     private EditorModificationListener mEditorModificationListener = new EditorModificationListener();
     private IdentifierEditorModificationListener mIdentifierEditorModificationListener = new IdentifierEditorModificationListener();
@@ -148,6 +168,8 @@ public class AliasItemEditor extends Editor<Alias>
     private ToggleSwitch mMonitorAudioToggleSwitch;
     private ComboBox<Integer> mMonitorPriorityComboBox;
     private ToggleSwitch mRecordAudioToggleSwitch;
+    private ToggleSwitch mDoNotFollowToggleSwitch;
+    private boolean mLoadingItem;
     private ColorPicker mColorPicker;
     private ComboBox<Icon> mIconNodeComboBox;
     private SuggestionProvider<String> mGroupSuggestionProvider;
@@ -190,6 +212,9 @@ public class AliasItemEditor extends Editor<Alias>
             .addListener((ListChangeListener<ConfiguredBroadcast>)c -> updateStreamViews());
 
         MyEventBus.getGlobalEventBus().register(this);
+
+        //Notice changes to the edited alias made elsewhere, for example through the web API
+        mPlaylistManager.getAliasModel().aliasList().addListener(mAliasChangeListener);
 
         setMaxWidth(Double.MAX_VALUE);
 
@@ -237,6 +262,7 @@ public class AliasItemEditor extends Editor<Alias>
     @Override
     public void setItem(Alias alias)
     {
+        mLoadingItem = true;
         super.setItem(alias);
 
         refreshAutoCompleteBindings();
@@ -244,9 +270,8 @@ public class AliasItemEditor extends Editor<Alias>
         boolean disable = (alias == null);
         getGroupField().setDisable(disable);
         getNameField().setDisable(disable);
-        getRecordAudioToggleSwitch().setDisable(disable);
+        getDoNotFollowToggleSwitch().setDisable(disable);
         getColorPicker().setDisable(disable);
-        getMonitorAudioToggleSwitch().setDisable(disable);
         getIconNodeComboBox().setDisable(disable);
 
         getIdentifiersList().setDisable(disable);
@@ -264,6 +289,7 @@ public class AliasItemEditor extends Editor<Alias>
             getGroupField().setText(alias.getGroup());
             getNameField().setText(alias.getName());
             getRecordAudioToggleSwitch().setSelected(alias.isRecordable());
+            getDoNotFollowToggleSwitch().setSelected(alias.isDoNotFollow());
 
             Icon icon = null;
             String iconName = alias.getIconName();
@@ -330,16 +356,28 @@ public class AliasItemEditor extends Editor<Alias>
             getGroupField().setText(null);
             getNameField().setText(null);
             getRecordAudioToggleSwitch().setSelected(false);
+            getDoNotFollowToggleSwitch().setSelected(false);
             getColorPicker().setValue(Color.BLACK);
             getMonitorPriorityComboBox().getSelectionModel().select(null);
             getMonitorAudioToggleSwitch().setSelected(false);
         }
 
+        updateDoNotFollowControls();
+        mLoadingItem = false;
         modifiedProperty().set(false);
+        mExternalChangeGuard.loaded(alias);
     }
 
     @Override
     public void save()
+    {
+        mExternalChangeGuard.save(this::saveChanges);
+    }
+
+    /**
+     * Copies the editor values to the alias.
+     */
+    private void saveChanges()
     {
         if(modifiedProperty().get())
         {
@@ -348,6 +386,7 @@ public class AliasItemEditor extends Editor<Alias>
             if(alias != null)
             {
                 alias.setRecordable(getRecordAudioToggleSwitch().isSelected());
+                alias.setDoNotFollow(getDoNotFollowToggleSwitch().isSelected());
                 alias.setColor(ColorUtil.toInteger(getColorPicker().getValue()));
 
                 Icon icon = getIconNodeComboBox().getSelectionModel().getSelectedItem();
@@ -443,6 +482,7 @@ public class AliasItemEditor extends Editor<Alias>
     public void dispose()
     {
         MyEventBus.getGlobalEventBus().unregister(this);
+        mPlaylistManager.getAliasModel().aliasList().removeListener(mAliasChangeListener);
     }
 
     /**
@@ -923,9 +963,7 @@ public class AliasItemEditor extends Editor<Alias>
         Platform.runLater(() -> {
             getAvailableStreamsView().getItems().clear();
             getSelectedStreamsView().getItems().clear();
-            getAvailableStreamsView().setDisable(getItem() == null);
-            getSelectedStreamsView().setDisable(getItem() == null);
-            getStreamAsTalkgroupField().setDisable(getItem() == null);
+            updateDoNotFollowControls();
 
             if(getItem() != null)
             {
@@ -1002,7 +1040,8 @@ public class AliasItemEditor extends Editor<Alias>
         {
             mAddStreamButton = new Button();
             mAddStreamButton.disableProperty().bind(Bindings.isEmpty(getAvailableStreamsView().getItems())
-                    .or(Bindings.isNull(getAvailableStreamsView().getSelectionModel().selectedItemProperty())));
+                    .or(Bindings.isNull(getAvailableStreamsView().getSelectionModel().selectedItemProperty()))
+                    .or(getAvailableStreamsView().disableProperty()));
             mAddStreamButton.setMaxWidth(Double.MAX_VALUE);
             mAddStreamButton.setGraphic(new IconNode(FontAwesome.ANGLE_RIGHT));
             mAddStreamButton.setAccessibleText("Add selected stream");
@@ -1030,7 +1069,8 @@ public class AliasItemEditor extends Editor<Alias>
         {
             mRemoveStreamButton = new Button();
             mRemoveStreamButton.disableProperty().bind(Bindings.isEmpty(getSelectedStreamsView().getItems())
-                    .or(Bindings.isNull(getSelectedStreamsView().getSelectionModel().selectedItemProperty())));
+                    .or(Bindings.isNull(getSelectedStreamsView().getSelectionModel().selectedItemProperty()))
+                    .or(getSelectedStreamsView().disableProperty()));
             mRemoveStreamButton.setMaxWidth(Double.MAX_VALUE);
             mRemoveStreamButton.setGraphic(new IconNode(FontAwesome.ANGLE_LEFT));
             mRemoveStreamButton.setAccessibleText("Remove selected stream");
@@ -1151,6 +1191,14 @@ public class AliasItemEditor extends Editor<Alias>
             mTextFieldPane.getChildren().add(iconLabel);
             GridPane.setConstraints(getIconNodeComboBox(), 5, row, 3, 1);
             mTextFieldPane.getChildren().add(getIconNodeComboBox());
+
+            Label doNotFollowLabel = new Label("Do Not Follow");
+            doNotFollowLabel.setLabelFor(getDoNotFollowToggleSwitch());
+            GridPane.setHalignment(doNotFollowLabel, HPos.RIGHT);
+            GridPane.setConstraints(doNotFollowLabel, 2, ++row);
+            mTextFieldPane.getChildren().add(doNotFollowLabel);
+            GridPane.setConstraints(getDoNotFollowToggleSwitch(), 3, row);
+            mTextFieldPane.getChildren().add(getDoNotFollowToggleSwitch());
         }
 
         return mTextFieldPane;
@@ -1181,7 +1229,8 @@ public class AliasItemEditor extends Editor<Alias>
                 mMonitorPriorityComboBox.getItems().add(x);
             }
 
-            mMonitorPriorityComboBox.disableProperty().bind(getMonitorAudioToggleSwitch().selectedProperty().not());
+            mMonitorPriorityComboBox.disableProperty().bind(getMonitorAudioToggleSwitch().selectedProperty().not()
+                .or(getMonitorAudioToggleSwitch().disableProperty()));
             mMonitorPriorityComboBox.getSelectionModel().selectedItemProperty()
                 .addListener((observable, oldValue, newValue) -> modifiedProperty().set(true));
         }
@@ -1200,6 +1249,98 @@ public class AliasItemEditor extends Editor<Alias>
         }
 
         return mRecordAudioToggleSwitch;
+    }
+
+    private ToggleSwitch getDoNotFollowToggleSwitch()
+    {
+        if(mDoNotFollowToggleSwitch == null)
+        {
+            mDoNotFollowToggleSwitch = new AccessibleToggleSwitch();
+            mDoNotFollowToggleSwitch.setDisable(true);
+            mDoNotFollowToggleSwitch.setTooltip(new Tooltip("Trunked systems don't allocate a traffic channel for " +
+                "calls to this alias.  Use with a talkgroup range to skip calls to all talkgroups that don't have " +
+                "their own alias."));
+            mDoNotFollowToggleSwitch.selectedProperty().addListener((observable, oldValue, selected) -> {
+                if(selected && !mLoadingItem && hasListenRecordOrStream())
+                {
+                    boolean modified = modifiedProperty().get();
+
+                    if(confirmDoNotFollow())
+                    {
+                        clearListenRecordAndStream();
+                    }
+                    else
+                    {
+                        mDoNotFollowToggleSwitch.setSelected(false);
+                        modifiedProperty().set(modified);
+                        return;
+                    }
+                }
+
+                modifiedProperty().set(true);
+                updateDoNotFollowControls();
+            });
+        }
+
+        return mDoNotFollowToggleSwitch;
+    }
+
+    /**
+     * Indicates if the listen, record or streaming controls are turned on for the alias under edit.
+     */
+    private boolean hasListenRecordOrStream()
+    {
+        return getMonitorAudioToggleSwitch().isSelected() || getRecordAudioToggleSwitch().isSelected() ||
+            !getSelectedStreamsView().getItems().isEmpty();
+    }
+
+    /**
+     * Asks the user to confirm turning off listen, record and streaming for an alias that is set to Do Not Follow.
+     * @return true if the user confirms.
+     */
+    private boolean confirmDoNotFollow()
+    {
+        Alert alert = new Alert(Alert.AlertType.CONFIRMATION,
+            "Trunked systems won't allocate a traffic channel for calls to this alias, so listening, recording and " +
+                "streaming will be turned off for this alias.", ButtonType.NO, ButtonType.YES);
+        alert.setTitle("Do Not Follow");
+        alert.setHeaderText("Turn off listening, recording and streaming?");
+        alert.initOwner(((Node)getDoNotFollowToggleSwitch()).getScene().getWindow());
+
+        Optional<ButtonType> result = alert.showAndWait();
+        return result.isPresent() && result.get() == ButtonType.YES;
+    }
+
+    /**
+     * Turns off listening and recording and removes all streams from the alias under edit.
+     */
+    private void clearListenRecordAndStream()
+    {
+        getMonitorAudioToggleSwitch().setSelected(false);
+        getMonitorPriorityComboBox().getSelectionModel().select(null);
+        getRecordAudioToggleSwitch().setSelected(false);
+
+        for(BroadcastChannel broadcastChannel: new ArrayList<>(getSelectedStreamsView().getItems()))
+        {
+            getSelectedStreamsView().getItems().remove(broadcastChannel);
+            getAvailableStreamsView().getItems().add(broadcastChannel.getChannelName());
+        }
+
+        mStreamAsIntegerTextFormatter.setValue(null);
+    }
+
+    /**
+     * Disables the listen, record and streaming controls when there is no alias under edit, or the alias is set to
+     * Do Not Follow, since a traffic channel is never allocated for its calls.
+     */
+    private void updateDoNotFollowControls()
+    {
+        boolean disable = getItem() == null || getDoNotFollowToggleSwitch().isSelected();
+        getMonitorAudioToggleSwitch().setDisable(disable);
+        getRecordAudioToggleSwitch().setDisable(disable);
+        getAvailableStreamsView().setDisable(disable);
+        getSelectedStreamsView().setDisable(disable);
+        getStreamAsTalkgroupField().setDisable(disable);
     }
 
     private ColorPicker getColorPicker()

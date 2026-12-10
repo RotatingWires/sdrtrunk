@@ -56,6 +56,7 @@ import io.github.dsheirer.module.decode.p25.identifier.channel.APCO25Channel;
 import io.github.dsheirer.module.decode.p25.phase1.message.IFrequencyBand;
 import io.github.dsheirer.module.decode.p25.phase1.message.P25P1Message;
 import io.github.dsheirer.module.decode.p25.phase1.message.lc.motorola.MotorolaTalkerAliasComplete;
+import io.github.dsheirer.module.decode.p25.phase2.enumeration.SuperframeSequence;
 import io.github.dsheirer.module.decode.p25.phase2.message.EncryptionSynchronizationSequence;
 import io.github.dsheirer.module.decode.p25.phase2.message.mac.IP25ChannelGrantDetailProvider;
 import io.github.dsheirer.module.decode.p25.phase2.message.mac.MacMessage;
@@ -154,6 +155,8 @@ public class P25P2DecoderState extends TimeslotDecoderState implements Identifie
     private final TalkerAliasTracker mTalkerAliasTracker = new TalkerAliasTracker(getIdentifierCollection(),
             this::getTalkerAliasManager, TalkerAliasTracker.BetweenCalls.NEXT_TALKER);
     private int mEndPttOnFacchCounter = 0;
+    //State that this decoder state last reported, or null
+    private State mReportedState;
 
     /**
      * Constructs an APCO-25 decoder state instance for a traffic or control channel.
@@ -189,6 +192,37 @@ public class P25P2DecoderState extends TimeslotDecoderState implements Identifie
     {
         super.reset();
         resetState();
+        mReportedState = null;
+    }
+
+    /**
+     * Broadcasts a decoder state event.  The channel state won't change from ENCRYPTED to anything but IDLE, FADE,
+     * TEARDOWN or RESET, so that stray messages can't change an encrypted call's state.  The decoder state reports
+     * ENCRYPTED or nothing until the encrypted call ends, so when it reports a different active state after an encrypted
+     * call, the state changes to IDLE and then to the new state, instead of holding ENCRYPTED until it fades.
+     */
+    @Override
+    protected void broadcast(DecoderStateEvent event)
+    {
+        switch(event.getEvent())
+        {
+            case CONTINUATION, DECODE, START ->
+            {
+                State state = event.getState();
+
+                if(mReportedState == State.ENCRYPTED && (state == State.ACTIVE || state == State.CALL ||
+                    state == State.DATA || state == State.CONTROL))
+                {
+                    super.broadcast(new DecoderStateEvent(this, Event.CONTINUATION, State.IDLE, getTimeslot()));
+                }
+
+                mReportedState = state;
+            }
+            case END -> mReportedState = event.getState();
+            default -> {}
+        }
+
+        super.broadcast(event);
     }
 
     /**
@@ -285,6 +319,12 @@ public class P25P2DecoderState extends TimeslotDecoderState implements Identifie
      */
     private void processMacMessage(MacMessage message)
     {
+        //Receivers that don't support the protection method discard protected MAC PDUs (TIA-102.BBAD-A 4.3)
+        if(message.isProtected())
+        {
+            return;
+        }
+
         MacPduType macPduType = message.getMacPduType();
 
         switch(macPduType)
@@ -1108,8 +1148,18 @@ public class P25P2DecoderState extends TimeslotDecoderState implements Identifie
      */
     private void processChannelUser(MacMessage message, MacStructure mac)
     {
+        //The SACCH of the ultraframe's fourth superframe names the inbound talker, who may not be the source of the
+        //outbound audio: the talker is taken from the SACCH of the first three only (TIA-102.BBAC-A 3.4)
+        boolean inboundTalker = message.getDataUnitID().isSACCH() &&
+                message.getSuperframeSequence() == SuperframeSequence.SUPERFRAME_4;
+
         for(Identifier identifier : mac.getIdentifiers())
         {
+            if(inboundTalker && identifier.getRole() == Role.FROM)
+            {
+                continue;
+            }
+
             //Add to the identifier collection after filtering through the patch group manager
             getIdentifierCollection().update(mPatchGroupManager.update(identifier, message.getTimestamp()));
         }
