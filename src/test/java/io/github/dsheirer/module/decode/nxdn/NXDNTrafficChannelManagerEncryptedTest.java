@@ -51,9 +51,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Verifies the ignore encrypted calls option of the NXDN traffic channel manager: encrypted voice call assignments
- * don't tune a traffic channel, and a traffic channel that was released because it detected an encrypted call isn't
- * tuned again by the voice call assignments that continue for the call.
+ * Verifies the ignore encrypted calls option of the NXDN traffic channel manager.  A voice call assignment doesn't
+ * carry the cipher type, so the traffic channel identifies an encrypted call: the traffic channel that was released
+ * because it detected an encrypted call isn't tuned again by the voice call assignments that continue for the call.
  */
 public class NXDNTrafficChannelManagerEncryptedTest
 {
@@ -99,16 +99,16 @@ public class NXDNTrafficChannelManagerEncryptedTest
         /**
          * Control channel voice call assignment
          */
-        void assignment(int cipher, long timestamp)
+        void assignment(long timestamp)
         {
-            mManager.processVoiceCallAssignment(new TestVoiceCallAssignment(cipher, timestamp));
+            mManager.processVoiceCallAssignment(new TestVoiceCallAssignment(timestamp));
         }
 
-        void assignmentsEverySecond(int cipher, long start, long end)
+        void assignmentsEverySecond(long start, long end)
         {
             for(long ts = start; ts <= end; ts += 1000)
             {
-                assignment(cipher, ts);
+                assignment(ts);
             }
         }
 
@@ -155,18 +155,17 @@ public class NXDNTrafficChannelManagerEncryptedTest
      */
     private static class TestVoiceCallAssignment extends VoiceCallAssignment
     {
-        private final int mCipher;
-
-        TestVoiceCallAssignment(int cipher, long timestamp)
+        TestVoiceCallAssignment(long timestamp)
         {
             super(new CorrectedBinaryMessage(200), timestamp, NXDNMessageType.CONTROL_OUT_04_CC_VOICE_CALL_ASSIGNMENT, 0, null);
-            mCipher = cipher;
         }
 
         @Override public NXDNChannel getChannel() {return channel();}
-        @Override public EncryptionKeyIdentifier getEncryptionKeyIdentifier() {return encryption(mCipher);}
         @Override public CallType getCallType() {return CallType.GROUP_CONFERENCE;}
-        @Override public List<Identifier> getIdentifiers() {return identifiers(mCipher);}
+        @Override public List<Identifier> getIdentifiers()
+        {
+            return List.of(NXDNRadioIdentifier.createFrom(1), NXDNTalkgroupIdentifier.createTo(TALKGROUP));
+        }
     }
 
     /**
@@ -188,27 +187,10 @@ public class NXDNTrafficChannelManagerEncryptedTest
     }
 
     @Test
-    void encryptedAssignmentIsIgnored()
-    {
-        Harness h = new Harness(true);
-        h.assignmentsEverySecond(AES, 1000, 5000);
-        assertTrue(h.mStartedFrequencies.isEmpty());
-        assertTrue(h.lastDetails().startsWith(NXDNTrafficChannelManager.IGNORED_ENCRYPTED), h.lastDetails());
-    }
-
-    @Test
-    void encryptedAssignmentIsTunedWhenOptionDisabled()
-    {
-        Harness h = new Harness(false);
-        h.assignment(AES, 1000);
-        assertEquals(List.of(FREQUENCY), h.mStartedFrequencies);
-    }
-
-    @Test
     void clearAssignmentIsTuned()
     {
         Harness h = new Harness(true);
-        h.assignment(0, 1000);
+        h.assignment(1000);
         assertEquals(List.of(FREQUENCY), h.mStartedFrequencies);
     }
 
@@ -217,12 +199,12 @@ public class NXDNTrafficChannelManagerEncryptedTest
     {
         //The assignment doesn't identify the call as encrypted, but the traffic channel voice call message does
         Harness h = new Harness(true);
-        h.assignment(0, 1000);
+        h.assignment(1000);
         h.trafficVoiceCall(AES, 1200);
         h.stopLastTrafficChannel();
         assertTrue(h.lastDetails().startsWith(NXDNTrafficChannelManager.IGNORED_ENCRYPTED), h.lastDetails());
 
-        h.assignmentsEverySecond(0, 2000, 15000);
+        h.assignmentsEverySecond(2000, 15000);
         assertEquals(1, h.mStartedFrequencies.size(), "released encrypted call must not be tuned again");
     }
 
@@ -231,11 +213,11 @@ public class NXDNTrafficChannelManagerEncryptedTest
     {
         //Late entry: the traffic channel missed the voice call message and detects encryption from the IV
         Harness h = new Harness(true);
-        h.assignment(0, 1000);
+        h.assignment(1000);
         h.mManager.processAudio(channel(), null, false, true, 1200);
         h.mManager.processEncryptedCall(channel(), 1300);
         h.stopLastTrafficChannel();
-        h.assignmentsEverySecond(0, 2000, 10000);
+        h.assignmentsEverySecond(2000, 10000);
         assertEquals(1, h.mStartedFrequencies.size());
     }
 
@@ -243,11 +225,11 @@ public class NXDNTrafficChannelManagerEncryptedTest
     void releasedEncryptedCallIsForgottenOnceAssignmentsStop()
     {
         Harness h = new Harness(true);
-        h.assignment(0, 1000);
+        h.assignment(1000);
         h.trafficVoiceCall(AES, 1200);
         h.stopLastTrafficChannel();
-        h.assignment(0, 2000);
-        h.assignment(0, 60_000);
+        h.assignment(2000);
+        h.assignment(60_000);
         assertEquals(2, h.mStartedFrequencies.size());
     }
 
@@ -256,10 +238,10 @@ public class NXDNTrafficChannelManagerEncryptedTest
     {
         //Unchanged behavior: a clear call that continues after its traffic channel stopped is tuned again
         Harness h = new Harness(true);
-        h.assignment(0, 1000);
+        h.assignment(1000);
         h.trafficVoiceCall(0, 1200);
         h.stopLastTrafficChannel();
-        h.assignmentsEverySecond(0, 2000, 6000);
+        h.assignmentsEverySecond(2000, 6000);
         assertEquals(2, h.mStartedFrequencies.size());
     }
 
@@ -267,10 +249,10 @@ public class NXDNTrafficChannelManagerEncryptedTest
     void encryptedTrafficCallIsTunedAgainWhenOptionDisabled()
     {
         Harness h = new Harness(false);
-        h.assignment(0, 1000);
+        h.assignment(1000);
         h.trafficVoiceCall(AES, 1200);
         h.stopLastTrafficChannel();
-        h.assignmentsEverySecond(0, 2000, 6000);
+        h.assignmentsEverySecond(2000, 6000);
         assertEquals(2, h.mStartedFrequencies.size());
     }
 
