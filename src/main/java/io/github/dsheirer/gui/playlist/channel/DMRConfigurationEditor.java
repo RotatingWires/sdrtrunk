@@ -26,6 +26,7 @@ import io.github.dsheirer.gui.playlist.record.RecordConfigurationEditor;
 import io.github.dsheirer.gui.playlist.source.FrequencyEditor;
 import io.github.dsheirer.gui.playlist.source.FrequencyField;
 import io.github.dsheirer.gui.playlist.source.SourceConfigurationEditor;
+import io.github.dsheirer.gui.table.TableColumnWidthMonitor;
 import io.github.dsheirer.module.decode.DecoderType;
 import io.github.dsheirer.module.decode.config.AccessCodeFilter;
 import io.github.dsheirer.module.decode.config.AuxDecodeConfiguration;
@@ -163,32 +164,32 @@ public class DMRConfigurationEditor extends ChannelConfigurationEditor
             GridPane.setConstraints(ignoreDataLabel, 3, row);
             gridPane.getChildren().add(ignoreDataLabel);
 
-            GridPane.setConstraints(getIgnoreEncryptedCallsButton(), 4, row);
-            gridPane.getChildren().add(getIgnoreEncryptedCallsButton());
-
-            Label ignoreEncryptedLabel = new Label("Ignore Encrypted Calls");
-            ignoreEncryptedLabel.setLabelFor(getIgnoreEncryptedCallsButton());
-            GridPane.setHalignment(ignoreEncryptedLabel, HPos.LEFT);
-            GridPane.setConstraints(ignoreEncryptedLabel, 5, row);
-            gridPane.getChildren().add(ignoreEncryptedLabel);
-
-            GridPane.setConstraints(getIgnoreCRCChecksumsButton(), 6, row);
+            GridPane.setConstraints(getIgnoreCRCChecksumsButton(), 4, row);
             gridPane.getChildren().add(getIgnoreCRCChecksumsButton());
 
             Label ignoreCRCLabel = new Label("Ignore CRC Checksums (RAS)");
             ignoreCRCLabel.setLabelFor(getIgnoreCRCChecksumsButton());
             GridPane.setHalignment(ignoreCRCLabel, HPos.LEFT);
-            GridPane.setConstraints(ignoreCRCLabel, 7, row);
+            GridPane.setConstraints(ignoreCRCLabel, 5, row);
             gridPane.getChildren().add(ignoreCRCLabel);
 
-            GridPane.setConstraints(getUseCompressedTalkgroupsToggle(), 8, row);
+            GridPane.setConstraints(getUseCompressedTalkgroupsToggle(), 6, row);
             gridPane.getChildren().add(getUseCompressedTalkgroupsToggle());
 
             Label useCompressedTalkgroupsLabel = new Label("Use Compressed Talkgroups");
             useCompressedTalkgroupsLabel.setLabelFor(getUseCompressedTalkgroupsToggle());
             GridPane.setHalignment(useCompressedTalkgroupsLabel, HPos.LEFT);
-            GridPane.setConstraints(useCompressedTalkgroupsLabel, 9, row);
+            GridPane.setConstraints(useCompressedTalkgroupsLabel, 7, row);
             gridPane.getChildren().add(useCompressedTalkgroupsLabel);
+
+            GridPane.setConstraints(getIgnoreEncryptedCallsButton(), 8, row);
+            gridPane.getChildren().add(getIgnoreEncryptedCallsButton());
+
+            Label ignoreEncryptedLabel = new Label("Ignore Encrypted Calls");
+            ignoreEncryptedLabel.setLabelFor(getIgnoreEncryptedCallsButton());
+            GridPane.setHalignment(ignoreEncryptedLabel, HPos.LEFT);
+            GridPane.setConstraints(ignoreEncryptedLabel, 9, row);
+            gridPane.getChildren().add(ignoreEncryptedLabel);
 
             Label timeslotTableLabel = new Label("Logical Channel Number (LCN) to Frequency Map. Required for: Connect Plus and Tier-III systems that don't use absolute frequencies.  LSN = Logical Slot Number");
             GridPane.setHalignment(timeslotTableLabel, HPos.LEFT);
@@ -327,6 +328,7 @@ public class DMRConfigurationEditor extends ChannelConfigurationEditor
             lsnColumn.setPrefWidth(225);
             lsnColumn.setCellValueFactory(new PropertyValueFactory<>("description"));
             mTimeslotFrequencyTable.getColumns().addAll(lsnColumn);
+            TableColumnWidthMonitor.monitor(mTimeslotFrequencyTable, "playlist.channel.dmr");
 
 
             mTimeslotFrequencyTable.getSelectionModel().selectedItemProperty()

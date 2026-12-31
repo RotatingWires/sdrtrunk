@@ -19,13 +19,21 @@
 
 package io.github.dsheirer.module.survey;
 
+import io.github.dsheirer.module.analyze.MixedP25;
 import io.github.dsheirer.module.analyze.AnalysisSnapshot;
 import io.github.dsheirer.module.analyze.CandidateFactory;
 import io.github.dsheirer.module.analyze.CandidateGroup;
 import io.github.dsheirer.module.analyze.CandidateResult;
 import io.github.dsheirer.module.analyze.DataCandidate;
+import io.github.dsheirer.module.analyze.DgpsCandidate;
+import io.github.dsheirer.module.analyze.EDACSFlavor;
+import io.github.dsheirer.module.analyze.Fsk4BurstCandidate;
+import io.github.dsheirer.module.analyze.HvdSmrCandidate;
+import io.github.dsheirer.module.analyze.IdenCandidate;
+import io.github.dsheirer.module.analyze.OpenSkyCandidate;
 import io.github.dsheirer.module.analyze.AFSKMode;
 import io.github.dsheirer.module.analyze.HeuristicResult;
+import io.github.dsheirer.module.analyze.OpcodeCount;
 import io.github.dsheirer.module.analyze.ProtocolDetails;
 import io.github.dsheirer.module.analyze.TetrapolCandidate;
 import java.util.ArrayList;
@@ -54,6 +62,9 @@ public final class SurveyFingerprint
     private static final double HEURISTIC_SCORE = 0.5;
     //Narrower of the two FM voice channel widths
     static final double FM_VOICE_MINIMUM_BANDWIDTH = 12_500.0;
+    //Paging channel widths
+    private static final double PAGER_NARROW_BANDWIDTH = 12_500.0;
+    private static final double PAGER_WIDE_BANDWIDTH = 25_000.0;
     //Signal analyzer's CTCSS and DCS signaling candidates
     static final String CTCSS = "CTCSS";
     static final String DCS = "DCS";
@@ -119,9 +130,35 @@ public final class SurveyFingerprint
      */
     public static void apply(SurveyEntry entry, AnalysisSnapshot snapshot, long time)
     {
+        apply(entry, snapshot, time, false);
+    }
+
+    /**
+     * Applies a completed analysis that found the signal, as apply() does, and adds the opcode counts of the
+     * analysis to the signal's opcode inventory
+     * @param inventory true to add the counts of the identified protocol's vendor-specific and unrecognized opcodes
+     */
+    public static void apply(SurveyEntry entry, AnalysisSnapshot snapshot, long time, boolean inventory)
+    {
         applyAnalysis(entry, snapshot, time);
         //Also when an earlier identification is kept: the analysis measured the signal's width again
         applyChannelBandwidth(entry);
+
+        if(inventory)
+        {
+            entry.setOpcodeInventory(true);
+            entry.setOpcodes(OpcodeCount.merge(entry.getOpcodes(), getOpcodes(snapshot)));
+        }
+    }
+
+    /**
+     * Opcode counts of the protocol that the analysis identified, or an empty list.  Each analysis decodes its own
+     * samples, so the counts of successive analyses of a signal add up.
+     */
+    static List<OpcodeCount> getOpcodes(AnalysisSnapshot snapshot)
+    {
+        CandidateResult best = snapshot != null ? snapshot.getBestProtocol() : null;
+        return best != null && best.score() >= POSSIBLE_SCORE ? best.opcodes() : List.of();
     }
 
     /**
@@ -131,8 +168,26 @@ public final class SurveyFingerprint
      */
     public static void reapply(SurveyEntry entry, AnalysisSnapshot snapshot, long time)
     {
+        reapply(entry, snapshot, time, false);
+    }
+
+    /**
+     * Applies a re-evaluation as reapply() does.  The re-evaluation's opcode counts replace the signal's opcode
+     * inventory, since it decodes samples that earlier analyses may have decoded too.
+     * @param inventory true to replace the inventory with the re-evaluation's counts
+     */
+    public static void reapply(SurveyEntry entry, AnalysisSnapshot snapshot, long time, boolean inventory)
+    {
+        if(inventory)
+        {
+            entry.setOpcodeInventory(true);
+            entry.setOpcodes(getOpcodes(snapshot));
+        }
+
         entry.setProtocol(null);
         entry.setConfidence(0.0);
+        //The re-evaluation may analyze the samples that the evidence is from
+        entry.setEvidence(null);
         entry.setStatus(SurveyEntry.Status.ANALYZING);
         applyAnalysis(entry, snapshot, time);
 
@@ -145,8 +200,42 @@ public final class SurveyFingerprint
         restoreStatus(entry);
     }
 
+    /** Retain confirmed traffic modes between captures of the same channel. */
+    private static boolean mergePhases(SurveyEntry entry, CandidateResult next)
+    {
+        String previous = entry.getProtocol();
+        boolean mixed = MixedP25.NAME.equals(previous);
+        if(!MixedP25.isSinglePhase(next.name()) || (!mixed && (!MixedP25.isSinglePhase(previous) ||
+            MixedP25.isPhaseOne(previous) == MixedP25.isPhaseOne(next.name()))) ||
+            "Control".equals(entry.getChannelType()) ||
+            "Control".equals(next.detailValues().get(ProtocolDetails.CHANNEL_TYPE)) ||
+            !MixedP25.compatible(entry.getDetails(), next.detailValues()))
+        {
+            return false;
+        }
+
+        Map<String,String> details = new LinkedHashMap<>(entry.getDetails());
+        next.detailValues().forEach(details::putIfAbsent);
+        details.remove(ProtocolDetails.CHANNEL_TYPE);
+        String vendor = details.remove(ProtocolDetails.VENDOR);
+        if(vendor != null)
+        {
+            entry.setVendors(vendor);
+        }
+        if(!mixed)
+        {
+            details.put(MixedP25.MODES, MixedP25.modes(MixedP25.isPhaseOne(previous) ? previous : next.name()));
+            entry.setConfidence(Math.min(entry.getConfidence(), next.score()));
+        }
+        entry.setDetails(details);
+        entry.setProtocol(MixedP25.NAME);
+        entry.setChannelType("Traffic");
+        return true;
+    }
+
     private static void applyAnalysis(SurveyEntry entry, AnalysisSnapshot snapshot, long time)
     {
+        long previousFrequency = entry.getFrequency();
         entry.setAnalyses(entry.getAnalyses() + 1);
         entry.setLastAnalyzed(time);
 
@@ -237,6 +326,16 @@ public final class SurveyFingerprint
             return;
         }
 
+        //A quiet moment says nothing about the signal: keep what an earlier analysis measured
+        boolean keepDescription = !isPager && score < POSSIBLE_SCORE && significant.isEmpty() && fingerprint == null &&
+            signaling.isEmpty() && UNKNOWN.equals(entry.getProtocol()) && !entry.getDetails().isEmpty();
+
+        if(keepDescription)
+        {
+            restoreStatus(entry);
+            return;
+        }
+
         entry.setHeuristics(heuristics);
 
         if(isPager)
@@ -256,8 +355,18 @@ public final class SurveyFingerprint
 
         if(best != null && score >= POSSIBLE_SCORE)
         {
+            if(score >= IDENTIFIED_SCORE && entry.getConfidence() >= IDENTIFIED_SCORE &&
+                previousFrequency == entry.getFrequency() && mergePhases(entry, best))
+            {
+                entry.setStatus(SurveyEntry.Status.IDENTIFIED);
+                return;
+            }
+
             entry.setStatus(score >= IDENTIFIED_SCORE ? SurveyEntry.Status.IDENTIFIED : SurveyEntry.Status.POSSIBLE);
-            entry.setProtocol(best.name());
+            String previousProtocol = entry.getProtocol();
+            //A short analysis may not find the addressing of an EDACS control channel that an earlier one did
+            boolean keepFlavor = EDACSFlavor.isMoreSpecific(previousProtocol, best.name());
+            entry.setProtocol(keepFlavor ? previousProtocol : best.name());
             entry.setConfidence(score);
 
             //A signal that fills the analysis passband isn't measured: its width is the detector's, which can span
@@ -270,6 +379,21 @@ public final class SurveyFingerprint
             }
 
             Map<String,String> details = new LinkedHashMap<>(best.detailValues());
+
+            if(keepFlavor)
+            {
+                entry.getDetails().forEach(details::putIfAbsent);
+            }
+
+            //A short subsequent capture of the same station may miss its periodic position pages.
+            String station = details.get(ProtocolDetails.REFERENCE_STATION);
+            if(DgpsCandidate.NAME.equals(best.name()) && best.name().equals(previousProtocol) &&
+                station != null && station.equals(entry.getDetails().get(ProtocolDetails.REFERENCE_STATION)) &&
+                entry.getDetails().containsKey(ProtocolDetails.SOURCE_LOCATION))
+            {
+                details.putIfAbsent(ProtocolDetails.SOURCE_LOCATION, entry.getDetails().get(ProtocolDetails.SOURCE_LOCATION));
+            }
+
             String channelType = details.remove(ProtocolDetails.CHANNEL_TYPE);
             entry.setVendors(details.remove(ProtocolDetails.VENDOR));
             entry.setDetails(details);
@@ -328,6 +452,14 @@ public final class SurveyFingerprint
     }
 
     /**
+     * Indicates if the protocol describes a signal that no decoder identified, however sure the description is
+     */
+    static boolean isDescription(String protocol)
+    {
+        return CARRIER.equals(protocol) || WIDEBAND.equals(protocol) || UNKNOWN.equals(protocol);
+    }
+
+    /**
      * Status of an entry after an analysis that didn't change its identification
      */
     public static void restoreStatus(SurveyEntry entry)
@@ -337,6 +469,10 @@ public final class SurveyFingerprint
             if(entry.getProtocol() == null)
             {
                 entry.setStatus(SurveyEntry.Status.DETECTED);
+            }
+            else if(isDescription(entry.getProtocol()))
+            {
+                entry.setStatus(SurveyEntry.Status.UNIDENTIFIED);
             }
             else if(entry.getConfidence() >= IDENTIFIED_SCORE || ANALOG_FM.equals(entry.getProtocol()))
             {
@@ -405,6 +541,17 @@ public final class SurveyFingerprint
      */
     public static double getNominalBandwidth(String protocol)
     {
+        if(IdenCandidate.NAME.equals(protocol))
+        {
+            //Outer carrier centers are 13.5 kHz apart, plus one 4 kbaud subchannel.
+            return 17_500.0;
+        }
+
+        if(HvdSmrCandidate.NAME.equals(protocol))
+        {
+            return 18_800.0;
+        }
+
         return protocol != null && protocol.startsWith("TETRA") ? 18_000.0 : Double.NaN;
     }
 
@@ -414,8 +561,8 @@ public final class SurveyFingerprint
      * signal as wide as the analysis passband isn't measured at all.  E.g. TETRA's 18 ksymbol/s π/4-DQPSK, with its
      * 0.35 root raised cosine, spans 24.3 kHz of its 25 kHz channel.
      *
-     * The FM protocols, analog and with data on the audio, are used on 12.5 and 25 kHz channels, so their measured
-     * width is kept.
+     * The other FM protocols, analog and with data on the audio, are used on 12.5 and 25 kHz channels, so their measured
+     * width is kept.  MPT-1327 is given its 12.5 kHz channel.
      * @param protocol candidate name
      * @return width in Hertz, or NaN when the protocol's signals are measured
      */
@@ -442,10 +589,11 @@ public final class SurveyFingerprint
 
         return switch(protocol)
         {
-            case "P25 Phase 1 C4FM", "P25 Phase 1 LSM", "P25 Phase 2", "DMR", "NXDN96", "NXDN Type-D", "YSF",
-                 TetrapolCandidate.NAME ->
+            case "P25 Phase 1 C4FM", "P25 Phase 1 LSM", "P25 Phase 2", MixedP25.NAME, "DMR", "NXDN96", "NXDN Type-D", "YSF",
+                 "M17", "MPT-1327", TetrapolCandidate.NAME ->
                 12_500.0;
             case "NXDN48", "dPMR" -> 6_250.0;
+            case HvdSmrCandidate.NAME, IdenCandidate.NAME, OpenSkyCandidate.NAME -> 25_000.0;
             default -> Double.NaN;
         };
     }
@@ -477,7 +625,8 @@ public final class SurveyFingerprint
     }
 
     /**
-     * Gives an identified signal the channel width of its protocol, when it has one
+     * Gives an identified signal the channel width of its protocol, when it has one.  Paging is used on 12.5 and 25 kHz
+     * channels: a pager signal gets the narrower channel, or the wider when it measures wider than the narrower.
      */
     static void applyChannelBandwidth(SurveyEntry entry)
     {
@@ -488,6 +637,11 @@ public final class SurveyFingerprint
             if(!Double.isNaN(channel))
             {
                 entry.setBandwidth(channel);
+            }
+            else if(PAGER.equals(entry.getProtocol()))
+            {
+                entry.setBandwidth(entry.getBandwidth() > PAGER_NARROW_BANDWIDTH ? PAGER_WIDE_BANDWIDTH :
+                    PAGER_NARROW_BANDWIDTH);
             }
             //An FM voice channel is at least 12.5 kHz wide in the land mobile bands, and anywhere that a steady CTCSS
             //tone or DCS code confirms FM voice, so a quiet moment or a weak signal that measures narrower doesn't
@@ -598,15 +752,21 @@ public final class SurveyFingerprint
             return null;
         }
 
+        if(EDACSFlavor.parse(protocol) != null)
+        {
+            return "Control";
+        }
+
         return switch(protocol)
         {
             //These decoders follow only the control channel of their trunking systems
-            case "EDACS", "EDACS ESK", "Motorola Type II", "MPT-1327" -> "Control";
+            case "Motorola Type II", "MPT-1327" -> "Control";
             //Every repeater of these systems carries the trunking data with the voice
             case "LTR", "LTR-Net", "Passport" -> "Repeater";
-            case "P25 Phase 2" -> "Traffic";
-            case "YSF", "dPMR" -> "Voice";
-            case "TETRA" -> "Trunked";
+            case "P25 Phase 2", MixedP25.NAME -> "Traffic";
+            case "YSF", "dPMR", "M17" -> "Voice";
+            case DgpsCandidate.NAME, Fsk4BurstCandidate.NAME, HvdSmrCandidate.NAME -> "Data";
+            case "TETRA", IdenCandidate.NAME, OpenSkyCandidate.NAME -> "Trunked";
             case "TETRA DMO" -> "Direct Mode";
             default -> null;
         };

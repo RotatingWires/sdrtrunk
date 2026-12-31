@@ -202,7 +202,7 @@ public class NXDNTrafficChannelManagerEncryptedTest
         h.assignment(1000);
         h.trafficVoiceCall(AES, 1200);
         h.stopLastTrafficChannel();
-        assertTrue(h.lastDetails().startsWith(NXDNTrafficChannelManager.IGNORED_ENCRYPTED), h.lastDetails());
+        assertTrue(h.lastDetails().startsWith("IGNORED ENCRYPTED"), h.lastDetails());
 
         h.assignmentsEverySecond(2000, 15000);
         assertEquals(1, h.mStartedFrequencies.size(), "released encrypted call must not be tuned again");

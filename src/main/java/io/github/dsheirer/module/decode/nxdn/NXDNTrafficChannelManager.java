@@ -89,7 +89,6 @@ public class NXDNTrafficChannelManager extends TrafficChannelManager implements 
     public static final String MAX_TRAFFIC_CHANNELS_EXCEEDED = "MAX TRAFFIC CHANNELS EXCEEDED";
     public static final String IGNORED_DO_NOT_FOLLOW = "IGNORED DO NOT FOLLOW";
     public static final String CHANNEL_START_REJECTED = "CHANNEL START REJECTED";
-    public static final String IGNORED_ENCRYPTED = "IGNORED ENCRYPTED";
     /**
      * A controller can assign a call to a channel and then, a fraction of a second later, assign the same call to a
      * different channel.  A call event that's no longer than this and that a new assignment follows within the move
@@ -747,9 +746,15 @@ public class NXDNTrafficChannelManager extends TrafficChannelManager implements 
         {
             NXDNChannelEventTracker tracker = getTrackerRemoveIfStale(getTrackerKey(channel), timestamp);
 
-            if(tracker != null)
+            if(tracker != null && !isEncrypted(tracker.getEvent().getEventType()))
             {
-                tracker.setEncrypted();
+                tracker.getEvent().setDecodeEventType(switch(tracker.getEvent().getEventType())
+                {
+                    case CALL_GROUP -> DecodeEventType.CALL_GROUP_ENCRYPTED;
+                    case CALL_UNIT_TO_UNIT -> DecodeEventType.CALL_UNIT_TO_UNIT_ENCRYPTED;
+                    case CALL_INTERCONNECT -> DecodeEventType.CALL_INTERCONNECT_ENCRYPTED;
+                    default -> DecodeEventType.CALL_ENCRYPTED;
+                });
             }
         }
         finally
@@ -945,12 +950,7 @@ public class NXDNTrafficChannelManager extends TrafficChannelManager implements 
                 }
             }
 
-            if(encrypted)
-            {
-                tracker.setEncrypted();
-            }
-
-            boolean ignoreEncrypted = mIgnoreEncryptedCalls && tracker.isEncrypted();
+            boolean ignoreEncrypted = mIgnoreEncryptedCalls && (encrypted || isEncrypted(tracker.getEvent().getEventType()));
             //A placeholder channel (duplicate traffic) counts only toward a call already counted.
             boolean counted = !(channel instanceof NXDNChannelFake) || tracker.getCallOutcome() != null;
 
@@ -1200,28 +1200,6 @@ public class NXDNTrafficChannelManager extends TrafficChannelManager implements 
     }
 
     /**
-     * Processes the tracked call event of a traffic channel that stopped processing.  When ignoring encrypted calls,
-     * an encrypted call (ie the traffic channel was released because the call is encrypted) is updated from the
-     * control channel again, so that the tracker doesn't go stale and allow further voice call assignments for the
-     * call to allocate the traffic channel again.
-     *
-     * Note: this method is not thread safe and the calling method must protect access using mLock.
-     *
-     * @param frequency of the stopped traffic channel
-     */
-    private void processTrafficChannelStopped(long frequency)
-    {
-        NXDNChannelEventTracker tracker = mEventTrackerMap.get(frequency);
-
-        if(tracker != null && mIgnoreEncryptedCalls && tracker.isEncrypted())
-        {
-            tracker.resumeControlUpdates();
-            tracker.prefixDetails(IGNORED_ENCRYPTED);
-            broadcast(tracker);
-        }
-    }
-
-    /**
      * Monitors channel teardown events to detect when traffic channel processing has ended or channel start has been
      * rejected.  Reclaims the traffic channel instance for reuse by future traffic channel grants.
      */
@@ -1299,6 +1277,28 @@ public class NXDNTrafficChannelManager extends TrafficChannelManager implements 
                 {
                     mLock.unlock();
                 }
+            }
+        }
+
+        /**
+         * Processes the tracked call event of a traffic channel that stopped processing.  When ignoring encrypted
+         * calls, an encrypted call (ie the traffic channel was released because the call is encrypted) is updated from
+         * the control channel again, so that the tracker doesn't go stale and allow further voice call assignments for
+         * the call to allocate the traffic channel again.
+         *
+         * Note: this method is not thread safe and the calling method must protect access using mLock.
+         *
+         * @param frequency of the stopped traffic channel
+         */
+        private void processTrafficChannelStopped(long frequency)
+        {
+            NXDNChannelEventTracker tracker = mEventTrackerMap.get(frequency);
+
+            if(tracker != null && mIgnoreEncryptedCalls && isEncrypted(tracker.getEvent().getEventType()))
+            {
+                tracker.resumeControlUpdates();
+                tracker.prefixDetails("IGNORED ENCRYPTED");
+                broadcast(tracker);
             }
         }
     }

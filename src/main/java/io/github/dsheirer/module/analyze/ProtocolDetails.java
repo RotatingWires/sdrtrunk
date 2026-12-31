@@ -22,6 +22,18 @@ package io.github.dsheirer.module.analyze;
 import io.github.dsheirer.identifier.Form;
 import io.github.dsheirer.identifier.Identifier;
 import io.github.dsheirer.message.IMessage;
+import io.github.dsheirer.module.decode.dmr.message.data.csbk.motorola.ConnectPlusNeighborReport;
+import io.github.dsheirer.module.decode.p25.phase1.message.lc.LinkControlWord;
+import io.github.dsheirer.module.decode.p25.phase1.message.lc.standard.LCAdjacentSiteStatusBroadcast;
+import io.github.dsheirer.module.decode.p25.phase1.message.lc.standard.LCAdjacentSiteStatusBroadcastExplicit;
+import io.github.dsheirer.module.decode.p25.phase1.message.ldu.LDU1Message;
+import io.github.dsheirer.module.decode.p25.phase1.message.pdu.ambtc.osp.AMBTCAdjacentStatusBroadcast;
+import io.github.dsheirer.module.decode.p25.phase1.message.tdu.TDULCMessage;
+import io.github.dsheirer.module.decode.p25.phase1.message.tsbk.standard.osp.AdjacentStatusBroadcast;
+import io.github.dsheirer.module.decode.p25.phase2.message.mac.MacMessage;
+import io.github.dsheirer.module.decode.p25.phase2.message.mac.structure.AdjacentStatusBroadcastExplicit;
+import io.github.dsheirer.module.decode.p25.phase2.message.mac.structure.AdjacentStatusBroadcastExtendedExplicit;
+import io.github.dsheirer.module.decode.p25.phase2.message.mac.structure.AdjacentStatusBroadcastImplicit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -56,12 +68,15 @@ public class ProtocolDetails
      * Display order of the details: the larger network units first (system before site), then the access codes
      */
     private static final List<String> LABEL_ORDER = List.of("WACN", "MCC", "MNC", "System", "Network", "Area", "Site",
-        "NAC", "RAN", "Colour Code", "LRA", "Main Carrier", "Callsign", "Channel Type", "Vendor");
+        "Site Location", "NAC", "RAN", "Colour Code", "LRA", "Main Carrier", "Callsign", "Channel Type", "Vendor");
 
     /**
      * Label of the channel's role, e.g. control or voice
      */
     public static final String CHANNEL_TYPE = "Channel Type";
+    public static final String REFERENCE_STATION = "Reference Station";
+    public static final String SITE_LOCATION = "Site Location";
+    public static final String SOURCE_LOCATION = "Source Location";
 
     /**
      * Label of the non-standard vendors (manufacturer IDs) seen in the messages, which reports the most frequent few
@@ -71,6 +86,7 @@ public class ProtocolDetails
 
     private final Map<String,Map<String,Integer>> mValues = new LinkedHashMap<>();
     private final Map<String,String> mDecisive = new LinkedHashMap<>();
+    private final Map<String,OpcodeCount> mOpcodes = new LinkedHashMap<>();
     private final BiConsumer<IMessage,ProtocolDetails> mExtractor;
 
     /**
@@ -92,11 +108,14 @@ public class ProtocolDetails
 
         if(identifiers != null)
         {
+            boolean neighbor = isNeighbor(message);
+
             for(Identifier identifier: identifiers)
             {
                 String label = identifier != null ? FORM_LABELS.get(identifier.getForm()) : null;
 
-                if(label != null && identifier.getValue() != null)
+                if(label != null && identifier.getValue() != null &&
+                   (!neighbor || identifier.getForm() == Form.NETWORK_ACCESS_CODE))
                 {
                     add(label, identifier.toString());
                 }
@@ -107,6 +126,31 @@ public class ProtocolDetails
         {
             mExtractor.accept(message, this);
         }
+    }
+
+    /**
+     * Indicates if the message announces neighbor sites.  Its identifiers are the neighbors', and not those of the site
+     * that sends it, except for the network access code.
+     */
+    private static boolean isNeighbor(IMessage message)
+    {
+        return switch(message)
+        {
+            case ConnectPlusNeighborReport report -> true;
+            case AdjacentStatusBroadcast tsbk -> true;
+            case AMBTCAdjacentStatusBroadcast ambtc -> true;
+            case TDULCMessage tdulc -> isNeighbor(tdulc.getLinkControlWord());
+            case LDU1Message ldu1 -> isNeighbor(ldu1.getLinkControlWord());
+            case MacMessage mac -> mac.getMacStructure() instanceof AdjacentStatusBroadcastImplicit ||
+                mac.getMacStructure() instanceof AdjacentStatusBroadcastExplicit ||
+                mac.getMacStructure() instanceof AdjacentStatusBroadcastExtendedExplicit;
+            default -> false;
+        };
+    }
+
+    private static boolean isNeighbor(LinkControlWord word)
+    {
+        return word instanceof LCAdjacentSiteStatusBroadcast || word instanceof LCAdjacentSiteStatusBroadcastExplicit;
     }
 
     /**
@@ -138,12 +182,38 @@ public class ProtocolDetails
     }
 
     /**
+     * Counts a valid message with a vendor-specific opcode, or a standard opcode that the decoder doesn't recognize,
+     * for the opcode inventory
+     * @param message kind that carries the opcode, e.g. "TSBK OSP"
+     * @param vendor of the opcode, or OpcodeCount.STANDARD
+     * @param vendorId transmitted vendor ID, or -1 when the protocol doesn't have one
+     * @param opcode transmitted opcode value
+     * @param name of the opcode in the decoder, or OpcodeCount.UNKNOWN
+     */
+    public void addOpcode(String message, String vendor, int vendorId, int opcode, String name)
+    {
+        OpcodeCount count = new OpcodeCount(message, vendor, vendorId, opcode, name, 1);
+        mOpcodes.merge(count.key(), count, (a, b) -> a.withCount(a.count() + 1));
+    }
+
+    /**
+     * Opcode inventory: the counts of the vendor-specific and unrecognized opcodes, largest count first
+     */
+    public List<OpcodeCount> getOpcodes()
+    {
+        List<OpcodeCount> opcodes = new ArrayList<>(mOpcodes.values());
+        opcodes.sort(OpcodeCount.ORDER);
+        return opcodes;
+    }
+
+    /**
      * Clears the collected details
      */
     public void clear()
     {
         mValues.clear();
         mDecisive.clear();
+        mOpcodes.clear();
     }
 
     /**

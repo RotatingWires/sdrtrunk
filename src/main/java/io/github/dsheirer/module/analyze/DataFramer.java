@@ -19,21 +19,13 @@
 
 package io.github.dsheirer.module.analyze;
 
+import io.github.dsheirer.module.decode.hdlc.HdlcFCS;
+
 /** Consumes demodulated symbols for one timing hypothesis. Returns a detail only on a positive match. */
 interface DataFramer
 {
-    String receive(boolean mark);
-
-    /** Reflected CCITT polynomial. HDLC and ACARS use different initial values and residues. */
-    static int updateCrc(int crc, int octet)
-    {
-        crc ^= octet;
-        for(int bit = 0; bit < 8; bit++)
-        {
-            crc = (crc >>> 1) ^ ((crc & 1) == 0 ? 0 : 0x8408);
-        }
-        return crc;
-    }
+    /** Symbols are binary, 0 or 1. */
+    String receive(int symbol);
 
     /** SAME sends octets least significant bit first. Require the end of the AB preamble and a full marker. */
     class Same implements DataFramer
@@ -41,9 +33,9 @@ interface DataFramer
         private long mBits;
 
         @Override
-        public String receive(boolean mark)
+        public String receive(int symbol)
         {
-            mBits = (mBits >>> 1) | (mark ? Long.MIN_VALUE : 0);
+            mBits = (mBits >>> 1) | (symbol != 0 ? Long.MIN_VALUE : 0);
             if(mBits == 0x2D435A435AABABABL)
             {
                 return "ZCZC- header";
@@ -69,9 +61,9 @@ interface DataFramer
         }
 
         @Override
-        public String receive(boolean mark)
+        public String receive(int symbol)
         {
-            mBits = (mBits >>> 1) | (mark ? 1L << 59 : 0);
+            mBits = (mBits >>> 1) | (symbol != 0 ? 1L << 59 : 0);
             if(mBits == PHASING || mBits == (PHASING ^ MASK))
             {
                 mInverted = mBits != PHASING;
@@ -103,9 +95,9 @@ interface DataFramer
         private int mCrc;
 
         @Override
-        public String receive(boolean mark)
+        public String receive(int symbol)
         {
-            mBit ^= mark;
+            mBit ^= symbol != 0;
             mBits = (mBits >>> 1) | (mBit ? 0x800000 : 0);
 
             //SYN SYN SOH with odd parity. Resolve the unknown initial differential state here.
@@ -118,7 +110,8 @@ interface DataFramer
             else if(mRemaining > 0 && --mRemaining == 0)
             {
                 int value = (mBits >>> 16) ^ mPolarity;
-                mCrc = updateCrc(mCrc, value);
+                //Same polynomial as the HDLC FCS, with a zero initial value and residue
+                mCrc = HdlcFCS.update(mCrc, value);
 
                 if(mCheckBytes > 0)
                 {
